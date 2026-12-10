@@ -1,6 +1,6 @@
 {
-  "web": 38,
-  "apk": 9,
+  "web": 39,
+  "apk": 10,
   "apkUrl": "https://raw.githubusercontent.com/emolibor/FourmisDraw-Update/main/FourmisDraw.apk",
-  "notes": "FourmisDraw yeni sürüm: tablet ters çevrilmişken yazı yazınca hem klavye hem menüler senin yönünde açılır. Güncelle deyip kur; projelerin silinmez."
+  "notes": "FourmisDraw yeni sürüm: tablet çevrilmişken (masada düz dursa bile) yazı yazınca klavye senin yönünde açılır, antet kutuları dahil. Güncelle deyip kur; projelerin silinmez."
 }

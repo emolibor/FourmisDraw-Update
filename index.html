@@ -256,7 +256,7 @@ svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stro
 <script>
 (function(){
   if(!window.FDBridge)return;
-  window.FD_NATIVE=true;window.FD_WEBVER=parseInt('38',10)||0;
+  window.FD_NATIVE=true;window.FD_WEBVER=parseInt('39',10)||0;
   var seq=0,pend={};
   window.__fdReply=function(id,ok,payload){var p=pend[id];if(!p)return;delete pend[id];ok?p.res(payload):p.rej(payload);};
   function call(op,args){return new Promise(function(res,rej){var id=++seq;pend[id]={res:res,rej:rej};args.id=id;args.op=op;FDBridge.postMessage(JSON.stringify(args));});}
@@ -1811,7 +1811,12 @@ function fullHelp(){modal('<h2>Tam ekran bu görünümde açılmıyor</h2><p>Cla
 function scrAngle(){const a=(screen.orientation&&typeof screen.orientation.angle==="number")?screen.orientation.angle:(typeof window.orientation==="number"?window.orientation:0);return ((a%360)+360)%360;}
 let lastAng=scrAngle();
 function updUnrot(){const r=S.view.r||0;$("#btnUnrot").hidden=!(S.proj&&Math.abs(Math.sin(r/2))>1e-3);}
-function onOrient(newAng){const a=typeof newAng==="number"?((newAng%360)+360)%360:scrAngle();let d=a-lastAng;lastAng=a;if(d&&typeof UIR!=="undefined"&&UIR.follow){UIR.off=((UIR.off+UIR.deg)%360+360)%360;setUIRot(0,true);layoutUI();kbLock();try{window.name=JSON.stringify({fd:1,base:UIR.base,off:UIR.off,s:a});}catch(e){}}if(!d||!S.proj||!SET.lockRot)return;S.view.r=((S.view.r||0)-rad(d))%(2*Math.PI);updUnrot();setTimeout(draw,50);setTimeout(draw,350);}
+function onOrient(newAng){const a=typeof newAng==="number"?((newAng%360)+360)%360:scrAngle();const d=((a-lastAng)%360+360)%360;lastAng=a;if(d&&!(window.FDTurn&&window.FDLocked))scrTurned(d);}
+/* the screen itself turned by d degrees (same sense as the turn of the menus): the menus give that turn back, the plan stays where it is */
+function scrTurned(d){
+  if(typeof UIR!=="undefined"&&window.FDTurn&&window.FDLocked){UIR.off=((UIR.off+d)%360+360)%360;let nd=((UIR.deg-d)%360+360)%360;if(nd===270)nd=-90;setUIRot(nd,true);layoutUI();try{window.name=JSON.stringify({fd:1,base:UIR.base,off:UIR.off,s:lastAng});}catch(e){}}
+  else if(typeof UIR!=="undefined"&&UIR.follow){UIR.off=((UIR.off+UIR.deg)%360+360)%360;setUIRot(0,true);layoutUI();kbLock();try{window.name=JSON.stringify({fd:1,base:UIR.base,off:UIR.off,s:lastAng});}catch(e){}}
+  if(!S.proj||!SET.lockRot)return;S.view.r=((S.view.r||0)-rad(d))%(2*Math.PI);updUnrot();setTimeout(draw,50);setTimeout(draw,350);}
 if(screen.orientation&&screen.orientation.addEventListener)screen.orientation.addEventListener("change",onOrient);else window.addEventListener("orientationchange",onOrient);
 $("#btnUnrot").onclick=()=>{S.view.r=0;updUnrot();draw();};
 /* ---- drop-down lists: the system picker ignores the turned menus (opens upside down), so lists open inside the app ---- */
@@ -1830,17 +1835,32 @@ new MutationObserver(()=>{cv.hidden=$("#editor").hidden;if(!cv.hidden)draw();}).
 var UIR={deg:0,base:null,q:null,off:0,follow:0};
 function layoutUI(){const ui=$("#ui"),W=window.innerWidth,H=window.innerHeight,side=Math.abs(UIR.deg)%180===90;const w=side?H:W,h=side?W:H;
   ui.style.width=w+"px";ui.style.height=h+"px";ui.style.left=((W-w)/2)+"px";ui.style.top=((H-h)/2)+"px";ui.style.transform=UIR.deg?"rotate("+UIR.deg+"deg)":"";}
-function setUIRot(deg,quiet){if(deg===UIR.deg)return;const sm=document.getElementById("selMenu");if(sm)sm.remove();const ui=$("#ui");if(!quiet)ui.classList.add("anim");UIR.deg=deg;layoutUI();clearTimeout(UIR.t);UIR.t=setTimeout(()=>ui.classList.remove("anim"),400);if(S.proj)draw();}
+function setUIRot(deg,quiet){if(deg===UIR.deg)return;const sm=document.getElementById("selMenu");if(sm)sm.remove();const ui=$("#ui");if(quiet)ui.classList.remove("anim");else ui.classList.add("anim");UIR.deg=deg;layoutUI();clearTimeout(UIR.t);UIR.t=setTimeout(()=>ui.classList.remove("anim"),400);if(S.proj)draw();}
 /* typing while the menus are turned: the system keyboard only knows the screen, so the screen is let to
    follow the tablet once (the plan is counter-rotated by onOrient) and then locked again in the new position */
-function kbFollow(){if(!window.FDOrient||!UIR.deg||UIR.follow)return;UIR.follow=Date.now();FDOrient.postMessage("follow");
+function isTextField(t){return !!t&&(t.tagName==="TEXTAREA"||(t.tagName==="INPUT"&&!/^(checkbox|radio|range|button|submit|file|color)$/.test(t.type)));}
+function kbFollow(){if(!UIR.deg||UIR.follow)return;
+  if(window.FDTurn){
+    // the app turns the screen by exactly the turn of the menus. Nothing is left to the system's own sensor:
+    // it gives no answer while the tablet lies flat on a table, and the keyboard then stayed upside down
+    UIR.follow=Date.now();UIR.end=0;UIR.a0=scrAngle();FDTurn.postMessage(String(UIR.deg));
+    // the app always answers (__fdRotated); only if that answer never comes, the page's own angle is used
+    clearTimeout(UIR.ft);UIR.ft=setTimeout(()=>{const d=((scrAngle()-UIR.a0)%360+360)%360;if(d)scrTurned(d);kbEnd();},6000);return;}
+  if(!window.FDOrient)return;UIR.follow=Date.now();FDOrient.postMessage("follow");
   // a half turn (180°) of the screen may come without any event in the page: also watch the angle itself
   clearInterval(UIR.fp);UIR.fp=setInterval(()=>{if(!UIR.follow){clearInterval(UIR.fp);return;}if(scrAngle()!==lastAng)onOrient();},100);
   clearTimeout(UIR.ft);UIR.ft=setTimeout(kbLock,2500);}
-// the app reports the real screen turn after "follow" (before and after, in degrees)
-window.__fdRotated=function(r0,r1){if(((r1-lastAng)%360+360)%360===0)return;onOrient(r1);};
-function kbLock(){if(!UIR.follow)return;clearTimeout(UIR.ft);clearInterval(UIR.fp);try{FDOrient.postMessage("lock");}catch(e){}setTimeout(()=>{UIR.follow=0;},600);}
-document.addEventListener("focusin",e=>{const t=e.target;if(t&&(t.tagName==="TEXTAREA"||(t.tagName==="INPUT"&&!/^(checkbox|radio|range|button|submit|file|color)$/.test(t.type))))kbFollow();});
+// the app reports the real screen turn (before and after, in degrees)
+window.__fdRotated=function(r0,r1){
+  if(window.FDTurn){if(!UIR.follow||UIR.end)return;const d=((r1-r0)%360+360)%360;if(d)scrTurned(d);kbEnd();return;}
+  if(((r1-lastAng)%360+360)%360===0)return;onOrient(r1);};
+function kbEnd(){if(!UIR.follow||UIR.end)return;UIR.end=1;clearTimeout(UIR.ft);
+  setTimeout(()=>{UIR.end=0;UIR.follow=0;lastAng=scrAngle();try{window.name=JSON.stringify({fd:1,base:UIR.base,off:UIR.off,s:lastAng});}catch(e){}},400);}
+function kbLock(){if(!UIR.follow||window.FDTurn)return;clearTimeout(UIR.ft);clearInterval(UIR.fp);try{FDOrient.postMessage("lock");}catch(e){}setTimeout(()=>{UIR.follow=0;},600);}
+document.addEventListener("focusin",e=>{if(isTextField(e.target))kbFollow();});
+// the same rule when the box already has the cursor: tapping it again (the keyboard comes back) or typing in it
+document.addEventListener("pointerdown",e=>{if(window.FDTurn&&UIR.deg&&isTextField(e.target)&&e.target===document.activeElement)kbFollow();},true);
+document.addEventListener("beforeinput",e=>{if(window.FDTurn&&UIR.deg&&isTextField(e.target))kbFollow();},true);
 if(window.FD_NATIVE&&window.FDLocked){
   // the turn of the menus survives a reload of the page inside the app (an update), when the screen is still the same way round
   try{const k=JSON.parse(window.name||"{}");if(k.fd===1&&k.s===scrAngle()){UIR.base=k.base;UIR.off=k.off||0;}}catch(e){}
@@ -1849,7 +1869,7 @@ if(window.FD_NATIVE&&window.FDLocked){
     const a=Math.atan2(gx,gy)*180/Math.PI;let q=Math.round(a/90)*90;if(Math.abs(a-q)>25)return;q=((q%360)+360)%360;// dead zone between quadrants
     if(UIR.base==null){UIR.base=q;keepRot();}if(UIR.follow)return;if(!SET.lockRot){setUIRot(0);return;}let d=((q-UIR.base-UIR.off)%720+720)%360;if(d===270)d=-90;
     // only a turn that is held for a moment counts; carrying or tapping the tablet does not spin the menus
-    if(d===UIR.deg){UIR.cand=null;return;}const now=Date.now();if(UIR.cand!==d){UIR.cand=d;UIR.candT=now;return;}if(now-UIR.candT<700)return;UIR.cand=null;setUIRot(d);keepRot();});
+    if(d===UIR.deg){UIR.cand=null;return;}const now=Date.now();if(UIR.cand!==d){UIR.cand=d;UIR.candT=now;return;}if(now-UIR.candT<700)return;UIR.cand=null;const ty=!!window.FDTurn&&isTextField(document.activeElement);setUIRot(d,ty);keepRot();if(ty)kbFollow();});
   window.addEventListener("resize",layoutUI);}
 /* ================= boot ================= */
 applyTheme();renderHome();
