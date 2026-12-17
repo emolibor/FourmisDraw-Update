@@ -256,7 +256,7 @@ svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stro
 <script>
 (function(){
   if(!window.FDBridge)return;
-  window.FD_NATIVE=true;window.FD_WEBVER=parseInt('39',10)||0;
+  window.FD_NATIVE=true;window.FD_WEBVER=parseInt('40',10)||0;
   var seq=0,pend={};
   window.__fdReply=function(id,ok,payload){var p=pend[id];if(!p)return;delete pend[id];ok?p.res(payload):p.rej(payload);};
   function call(op,args){return new Promise(function(res,rej){var id=++seq;pend[id]={res:res,rej:rej};args.id=id;args.op=op;FDBridge.postMessage(JSON.stringify(args));});}
@@ -1540,7 +1540,7 @@ $("#btnLayers").onclick=()=>{const P=$("#layers");const show=P.hidden;P.hidden=!
 /* ================= modals ================= */
 function modal(html,onMount){const R=$("#modalRoot");R.innerHTML='<div class="scrim" id="scrim"><div class="modal" role="dialog" aria-modal="true">'+html+'</div></div>';const close=()=>{R.innerHTML="";};
   $("#scrim").addEventListener("click",e=>{if(e.target.id==="scrim")close();});onMount&&onMount(close);return close;}
-function settingsModal(){modal('<h2>Ayarlar</h2><div class="mrow"><label>Tema</label><div class="opts" style="grid-template-columns:repeat(3,minmax(0,1fr))">'+[["system","Sistem"],["light","Açık"],["dark","Koyu"]].map(([k,l])=>'<button class="opt" type="button" data-th="'+k+'" aria-pressed="'+(SET.theme===k)+'">'+l+'</button>').join("")+'</div><p>Koyu temada zemin koyu, çizimler açık renkte görünür. Katman renkleri temaya göre okunaklı tona geçer.</p></div><div class="mrow"><label>Çizim girişi</label><div class="opts" style="grid-template-columns:1fr 1fr"><button class="opt" type="button" data-in="pen" aria-pressed="'+(!SET.finger)+'">Kalem<small>Varsayılan</small></button><button class="opt" type="button" data-in="finger" aria-pressed="'+SET.finger+'">Parmak<small>Kalemi olmayanlar için</small></button></div><p id="sInHint"></p></div><div class="mrow"><label>Tableti döndürünce</label><label class="check"><input type="checkbox" id="sRot"'+(SET.lockRot?" checked":"")+'>Çizimi sabit tut, sadece menüler dönsün</label><p>Tableti çevirdiğinde çizim kağıt gibi ekranda yerinde kalır; araç çubukları yeni yöne göre düzenlenir.</p></div><div class="mrow"><label>Görünüm</label><label class="check"><input type="checkbox" id="sDims"'+(SET.dims?" checked":"")+'>Duvar ölçülerini göster</label></div>'+(S.proj&&!$("#editor").hidden?'<div class="mrow"><label>Proje</label><button class="btn danger" type="button" id="sDel">'+ico("trash")+'Bu projeyi sil</button></div>':'')+(window.FD_WEBVER?'<p>FourmisDraw · sürüm '+window.FD_WEBVER+'</p>':'')+'<div class="mfoot"><button class="btn primary" type="button" id="sOk">Tamam</button></div>',close=>{
+function settingsModal(){modal('<h2>Ayarlar</h2><div class="mrow"><label>Tema</label><div class="opts" style="grid-template-columns:repeat(3,minmax(0,1fr))">'+[["system","Sistem"],["light","Açık"],["dark","Koyu"]].map(([k,l])=>'<button class="opt" type="button" data-th="'+k+'" aria-pressed="'+(SET.theme===k)+'">'+l+'</button>').join("")+'</div><p>Koyu temada zemin koyu, çizimler açık renkte görünür. Katman renkleri temaya göre okunaklı tona geçer.</p></div><div class="mrow"><label>Çizim girişi</label><div class="opts" style="grid-template-columns:1fr 1fr"><button class="opt" type="button" data-in="pen" aria-pressed="'+(!SET.finger)+'">Kalem<small>Varsayılan</small></button><button class="opt" type="button" data-in="finger" aria-pressed="'+SET.finger+'">Parmak<small>Kalemi olmayanlar için</small></button></div><p id="sInHint"></p></div><div class="mrow"><label>Tableti döndürünce</label><label class="check"><input type="checkbox" id="sRot"'+(SET.lockRot?" checked":"")+'>Çizimi sabit tut, sadece menüler dönsün</label><p>Tableti çevirdiğinde çizim kağıt gibi ekranda yerinde kalır; araç çubukları yeni yöne göre düzenlenir.'+(window.FDAuto?" Ekranı tabletin kendi otomatik döndürmesi çevirir; o kapalıyken ekran dönmez.":"")+'</p></div><div class="mrow"><label>Görünüm</label><label class="check"><input type="checkbox" id="sDims"'+(SET.dims?" checked":"")+'>Duvar ölçülerini göster</label></div>'+(S.proj&&!$("#editor").hidden?'<div class="mrow"><label>Proje</label><button class="btn danger" type="button" id="sDel">'+ico("trash")+'Bu projeyi sil</button></div>':'')+(window.FD_WEBVER?'<p>FourmisDraw · sürüm '+window.FD_WEBVER+'</p>':'')+'<div class="mfoot"><button class="btn primary" type="button" id="sOk">Tamam</button></div>',close=>{
   const del=$("#sDel");if(del){let armed=false;del.onclick=async()=>{if(!armed){armed=true;del.lastChild.textContent="Silmek için tekrar dokun";return;}const id=S.proj.id;clearTimeout(saveTimer);S.proj=null;close();await deleteProject(id);$("#editor").hidden=true;$("#home").hidden=false;renderHome();toast("Proje silindi");};}
   document.querySelectorAll("[data-th]").forEach(b=>b.onclick=()=>{SET.theme=b.dataset.th;saveSet();applyTheme();document.querySelectorAll("[data-th]").forEach(x=>x.setAttribute("aria-pressed",String(x===b)));});
   const inHint=()=>{$("#sInHint").textContent=SET.finger?"Tek parmak çizer ve seçer; tuvali iki parmakla kaydırıp yakınlaştırırsın.":"Kalem çizer. Tek parmak tuvali kaydırır, dokunup seçer; iki parmak yakınlaştırır.";};inHint();
@@ -1795,8 +1795,8 @@ async function openProject(p){if(p.isSample){p=JSON.parse(JSON.stringify(p));del
   if(p.layers&&!p.layers.some(l=>l.name==="GÖRÜNÜŞ")){const i=p.layers.findIndex(l=>l.name==="OLCU");p.layers.splice(i<0?p.layers.length:i+1,0,{name:"GÖRÜNÜŞ",color:8,on:true,lock:false});}
   await loadImages(p);S.proj=p;S.view=Object.assign({x:300,y:200,z:.5},p.view||{});S.sel.clear();S.undo=[];S.redo=[];S.draft=null;S.cmd=null;S.tool="select";S.tab="el";
   $("#home").hidden=true;$("#editor").hidden=false;$("#pname").value=p.name;renderDock();renderCtx();refreshPanels();updUndo();updStatus();$("#layers").hidden=true;
-  lastAng=scrAngle();updUnrot();
-  requestAnimationFrame(()=>{if(!p.view||!p.ents.length)S.view={x:300,y:200,z:.5,r:S.view.r||0};if(p.ents.length&&!p.view)fitView();draw();});markDirty();}
+  lastAng=scrAngle();if(window.FDAuto&&AUTO.seen){if(SET.lockRot)S.view.r=typeof S.view.s==="number"?((S.view.r||0)-rad(AUTO.rot-S.view.s))%(2*Math.PI):0;S.view.s=AUTO.rot;}updUnrot();
+  requestAnimationFrame(()=>{if(!p.view||!p.ents.length)S.view={x:300,y:200,z:.5,r:S.view.r||0,s:S.view.s};if(p.ents.length&&!p.view)fitView();draw();});markDirty();}
 $("#pname").addEventListener("change",e=>{S.proj.name=e.target.value.trim()||"Adsız proje";markDirty();});
 $("#btnHome").onclick=async()=>{S.proj.view=Object.assign({},S.view);clearTimeout(saveTimer);await saveNow();S.proj=null;$("#editor").hidden=true;$("#home").hidden=false;$("#modalRoot").innerHTML="";renderHome();};
 $("#btnUndo").onclick=undo;$("#btnRedo").onclick=redo;
@@ -1811,12 +1811,18 @@ function fullHelp(){modal('<h2>Tam ekran bu görünümde açılmıyor</h2><p>Cla
 function scrAngle(){const a=(screen.orientation&&typeof screen.orientation.angle==="number")?screen.orientation.angle:(typeof window.orientation==="number"?window.orientation:0);return ((a%360)+360)%360;}
 let lastAng=scrAngle();
 function updUnrot(){const r=S.view.r||0;$("#btnUnrot").hidden=!(S.proj&&Math.abs(Math.sin(r/2))>1e-3);}
-function onOrient(newAng){const a=typeof newAng==="number"?((newAng%360)+360)%360:scrAngle();const d=((a-lastAng)%360+360)%360;lastAng=a;if(d&&!(window.FDTurn&&window.FDLocked))scrTurned(d);}
+function onOrient(newAng){const a=typeof newAng==="number"?((newAng%360)+360)%360:scrAngle();const d=((a-lastAng)%360+360)%360;lastAng=a;if(d&&!(window.FDTurn&&window.FDLocked)&&!AUTO.seen)scrTurned(d);}
+/* App 11 and later: the tablet's own auto-rotate turns the whole screen, so menus and keyboard always face the same way.
+   The app reports every turn of the screen here (degrees), also a half turn, for which the page gets no event of its own.
+   The first report only sets the start; from then on these reports alone move the plan (the page's own angle is not mixed in). */
+var AUTO={seen:false,rot:0};
+window.__fdScreen=function(deg){deg=((deg%360)+360)%360;if(!AUTO.seen){AUTO.seen=true;AUTO.rot=deg;return;}const d=((deg-AUTO.rot)%360+360)%360;AUTO.rot=deg;if(d)scrTurned(d);};
+if(window.FDAuto)try{FDAuto.postMessage("hello");}catch(e){}
 /* the screen itself turned by d degrees (same sense as the turn of the menus): the menus give that turn back, the plan stays where it is */
 function scrTurned(d){
   if(typeof UIR!=="undefined"&&window.FDTurn&&window.FDLocked){UIR.off=((UIR.off+d)%360+360)%360;let nd=((UIR.deg-d)%360+360)%360;if(nd===270)nd=-90;setUIRot(nd,true);layoutUI();try{window.name=JSON.stringify({fd:1,base:UIR.base,off:UIR.off,s:lastAng});}catch(e){}}
   else if(typeof UIR!=="undefined"&&UIR.follow){UIR.off=((UIR.off+UIR.deg)%360+360)%360;setUIRot(0,true);layoutUI();kbLock();try{window.name=JSON.stringify({fd:1,base:UIR.base,off:UIR.off,s:lastAng});}catch(e){}}
-  if(!S.proj||!SET.lockRot)return;S.view.r=((S.view.r||0)-rad(d))%(2*Math.PI);updUnrot();setTimeout(draw,50);setTimeout(draw,350);}
+  if(S.proj&&AUTO.seen)S.view.s=AUTO.rot;if(!S.proj||!SET.lockRot)return;S.view.r=((S.view.r||0)-rad(d))%(2*Math.PI);updUnrot();setTimeout(draw,50);setTimeout(draw,350);}
 if(screen.orientation&&screen.orientation.addEventListener)screen.orientation.addEventListener("change",onOrient);else window.addEventListener("orientationchange",onOrient);
 $("#btnUnrot").onclick=()=>{S.view.r=0;updUnrot();draw();};
 /* ---- drop-down lists: the system picker ignores the turned menus (opens upside down), so lists open inside the app ---- */
