@@ -256,7 +256,7 @@ svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stro
 <script>
 (function(){
   if(!window.FDBridge)return;
-  window.FD_NATIVE=true;window.FD_WEBVER=parseInt('40',10)||0;
+  window.FD_NATIVE=true;window.FD_WEBVER=parseInt('41',10)||0;
   var seq=0,pend={};
   window.__fdReply=function(id,ok,payload){var p=pend[id];if(!p)return;delete pend[id];ok?p.res(payload):p.rej(payload);};
   function call(op,args){return new Promise(function(res,rej){var id=++seq;pend[id]={res:res,rej:rej};args.id=id;args.op=op;FDBridge.postMessage(JSON.stringify(args));});}
@@ -473,11 +473,42 @@ function arcifyRing(r,circ,onCol){const n=r.length;if((!circ.length&&!onCol)||n<
   return out;}
 function wallLen(e){return Math.hypot(e.x2-e.x1,e.y2-e.y1);}
 function wallDir(e){const L=wallLen(e)||1;return [(e.x2-e.x1)/L,(e.y2-e.y1)/L];}
-function endExt(e,pt){let ext=0;for(const o of ents()){if(o===e||!visible(o))continue;if(o.type==="awall"){const Go=arcGeom(o);if(Go&&dist(pt,o.a)>=1.5&&dist(pt,o.b)>=1.5&&onArcBody(Go,pt,(+o.thick||20)/2+1))ext=Math.max(ext,(+o.thick||20)/2);continue;}if(o.type!=="wall")continue;
+/* ---- wall geometry: kept, not recomputed ----
+   How a wall end joins its neighbours used to be found by looking at every other element, for every wall, on every frame,
+   so the time grew with the square of the plan (8 floors: a quarter of a second per frame). Now the walls sit in a grid
+   that is rebuilt only when a wall or door really changes (a check sum over them notices any change); a wall looks only at
+   the walls around its own ends, and its finished outline is kept until the next change. */
+const WG={sig:null,proj:null,grid:null,big:null,doors:null,polys:null,members:null,trust:0,none:[],tag:new WeakMap(),tn:0};
+function wgStr(h,s){for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);return h;}
+function wgSig(){let a=-2128831035,b=40503;const L=S.proj.layers;for(let i=0;i<L.length;i++){a=wgStr(a,L[i].name);a=Math.imul(a^(L[i].on?1:2),16777619);}
+  const E=S.proj.ents,n=E.length;let k;
+  for(let i=0;i<n;i++){const e=E[i],t=e.type;let v;
+    if(t!=="wall"&&t!=="awall"&&t!=="door")continue;let tg=WG.tag.get(e);if(!tg){tg=++WG.tn;WG.tag.set(e,tg);}a=Math.imul(a^tg,16777619);
+    if(t==="wall")v=[i,e.x1,e.y1,e.x2,e.y2,+e.thick||0];
+    else if(t==="awall")v=[-i-1,e.a[0],e.a[1],e.b[0],e.b[1],e.m[0],e.m[1],+e.thick||0];
+    else v=[i+7e5,e.x,e.y,+e.width||0];
+    for(let j=0;j<v.length;j++){k=Math.round(v[j]*1000)|0;a=Math.imul(a^k,16777619);b=(Math.imul(b,31)+k)|0;}
+    a=wgStr(a,e.layer||"");a=wgStr(a,t==="door"?(e.wallId||""):(e.id||""));}
+  return a+"_"+b+"_"+n;}
+function wg(){if(WG.proj===S.proj&&WG.trust)return WG;const sig=wgSig();if(WG.proj===S.proj&&sig===WG.sig)return WG;
+  const cell=400,grid=new Map(),big=[],doors=new Map(),members=new Set();
+  const put=(o,x0,y0,x1,y1)=>{const cx0=Math.floor(x0/cell),cx1=Math.floor(x1/cell),cy0=Math.floor(y0/cell),cy1=Math.floor(y1/cell);
+    if(!(isFinite(cx0)&&isFinite(cx1)&&isFinite(cy0)&&isFinite(cy1))||(cx1-cx0+1)*(cy1-cy0+1)>600){big.push(o);return;}
+    for(let cx=cx0;cx<=cx1;cx++)for(let cy=cy0;cy<=cy1;cy++){const key=cx+"_"+cy;let l=grid.get(key);if(!l)grid.set(key,l=[]);l.push(o);}};
+  for(const o of S.proj.ents){
+    if(o.type==="wall"){const m=(+o.thick||0)/2+3;members.add(o);put(o,Math.min(o.x1,o.x2)-m,Math.min(o.y1,o.y2)-m,Math.max(o.x1,o.x2)+m,Math.max(o.y1,o.y2)+m);}
+    else if(o.type==="awall"){const G=arcGeom(o),m=(+o.thick||20)/2+3;members.add(o);if(G)put(o,G.c[0]-G.r-m,G.c[1]-G.r-m,G.c[0]+G.r+m,G.c[1]+G.r+m);else put(o,Math.min(o.a[0],o.b[0])-m,Math.min(o.a[1],o.b[1])-m,Math.max(o.a[0],o.b[0])+m,Math.max(o.a[1],o.b[1])+m);}
+    else if(o.type==="door"&&o.wallId){let l=doors.get(o.wallId);if(!l)doors.set(o.wallId,l=[]);l.push(o);}}
+  WG.sig=sig;WG.proj=S.proj;WG.grid=grid;WG.big=big;WG.doors=doors;WG.members=members;WG.polys=new Map();WG.cell=cell;return WG;}
+// the walls that can touch point pt (every wall whose body, widened a little, covers pt is among them)
+function wgNear(pt){const G=wg(),l=G.grid.get(Math.floor(pt[0]/G.cell)+"_"+Math.floor(pt[1]/G.cell));return G.big.length?(l?l.concat(G.big):G.big):(l||G.none);}
+// no element changes while a picture is drawn or snap points are collected: the check sum is taken once for the whole job
+function wgHold(f){wg();WG.trust++;try{return f();}finally{WG.trust--;}}
+function endExt(e,pt){let ext=0;for(const o of wgNear(pt)){if(o===e||!visible(o))continue;if(o.type==="awall"){const Go=arcGeom(o);if(Go&&dist(pt,o.a)>=1.5&&dist(pt,o.b)>=1.5&&onArcBody(Go,pt,(+o.thick||20)/2+1))ext=Math.max(ext,(+o.thick||20)/2);continue;}if(o.type!=="wall")continue;
   if(dist(pt,[o.x1,o.y1])<1.5||dist(pt,[o.x2,o.y2])<1.5){ext=Math.max(ext,o.thick/2);continue;}
   const r=projSeg(pt,[o.x1,o.y1],[o.x2,o.y2]);if(r.t>0.0005&&r.t<0.9995&&dist(pt,r.pt)<=o.thick/2+1)ext=Math.max(ext,o.thick/2);}return ext;}
 function wallOpenings(e){const L=wallLen(e),u=wallDir(e),out=[];
-  for(const d of ents()){if(d.type!=="door"||d.wallId!==e.id||!visible(d))continue;const t=(d.x-e.x1)*u[0]+(d.y-e.y1)*u[1];out.push([clamp(t-d.width/2,0,L),clamp(t+d.width/2,0,L)]);}
+  for(const d of (wg().doors.get(e.id)||WG.none)){if(!visible(d))continue;const t=(d.x-e.x1)*u[0]+(d.y-e.y1)*u[1];out.push([clamp(t-d.width/2,0,L),clamp(t+d.width/2,0,L)]);}
   out.sort((a,b)=>a[0]-b[0]);return out;}
 function wallSegs(e){ // solid pieces [s0,s1] along axis, with extension
   const L=wallLen(e),e0=endExt(e,[e.x1,e.y1]),e1=endExt(e,[e.x2,e.y2]);let segs=[[-e0,L+e1]];
@@ -490,7 +521,7 @@ function wallRect(e,s0,s1){const u=wallDir(e),n=[-u[1],u[0]],h=e.thick/2,p=s=>[e
 // bisector (mitre), so the corner closes with no spike or step whatever the angle. An end running into the side of
 // another wall (T): each side stops at that wall's centre line.
 function wallEndCut(e,atStart){const J=atStart?[e.x1,e.y1]:[e.x2,e.y2],u=wallDir(e),a=atStart?u:[-u[0],-u[1]],n=[-u[1],u[0]],h=e.thick/2,L=wallLen(e);
-  const ends=[],tees=[];for(const o of ents()){if(o===e||!visible(o))continue;
+  const ends=[],tees=[];for(const o of wgNear(J)){if(o===e||!visible(o))continue;
     if(o.type==="awall"){if(dist(J,o.a)<1.5||dist(J,o.b)<1.5)return null;const Go=arcGeom(o);if(Go&&onArcBody(Go,J,(+o.thick||20)/2+1))return null;continue;}
     if(o.type!=="wall")continue;if(dist(J,[o.x1,o.y1])<1.5)ends.push([o,1]);else if(dist(J,[o.x2,o.y2])<1.5)ends.push([o,-1]);
     else{const r=projSeg(J,[o.x1,o.y1],[o.x2,o.y2]);if(r.t>0.0005&&r.t<0.9995&&dist(J,r.pt)<=o.thick/2+1)tees.push(o);}}
@@ -504,7 +535,9 @@ function wallEndCut(e,atStart){const J=atStart?[e.x1,e.y1]:[e.x2,e.y2],u=wallDir
   if(!ends.length&&tees.length===1){const o=tees[0],ou=wallDir(o);if(Math.abs(a[0]*ou[1]-a[1]*ou[0])<0.05)return null;const res={};
     for(const sd of [1,-1]){const off=[J[0]+n[0]*h*sd,J[1]+n[1]*h*sd],t=hit(off,a,[o.x1,o.y1],ou);if(t==null||!cap(t))return null;res[sd>0?"p":"m"]=toS(t);}return res;}
   return null;}
-function wallPolys(e){const L=wallLen(e),segs=wallSegs(e);if(!segs.length)return [];const c0=wallEndCut(e,true),c1=wallEndCut(e,false),u=wallDir(e),n=[-u[1],u[0]],h=e.thick/2,first=segs[0],last=segs[segs.length-1];
+function wallPolys(e){const G=wg();if(!G.members.has(e))return wallPolys0(e);// a wall still being drawn is not kept
+  let c=G.polys.get(e);if(!c){c=wallPolys0(e);G.polys.set(e,c);}return c.map(r=>r.map(p=>[p[0],p[1]]));}
+function wallPolys0(e){const L=wallLen(e),segs=wallSegs(e);if(!segs.length)return [];const c0=wallEndCut(e,true),c1=wallEndCut(e,false),u=wallDir(e),n=[-u[1],u[0]],h=e.thick/2,first=segs[0],last=segs[segs.length-1];
   const P=(s,sd)=>[e.x1+u[0]*s+n[0]*h*sd,e.y1+u[1]*s+n[1]*h*sd];
   return segs.map(sg=>{const a0p=(sg===first&&c0)?c0.p:sg[0],a0m=(sg===first&&c0)?c0.m:sg[0],a1p=(sg===last&&c1)?c1.p:sg[1],a1m=(sg===last&&c1)?c1.m:sg[1];
     if(sg===first&&c0&&sg[1]<Math.max(c0.p,c0.m)+0.5||sg===last&&c1&&sg[0]>Math.min(c1.p,c1.m)-0.5)return wallRect(e,sg[0],sg[1]);// a door right at the corner: keep it simple
@@ -624,10 +657,10 @@ function colFlush(col,tol,skip){if(col.shape==="round")return [0,0];const polys=
     if(t!=null&&(!best[i%2]||t<best[i%2].t))best[i%2]={t,n};}
   const d=[0,0];for(const k of best)if(k){d[0]+=k.n[0]*k.t;d[1]+=k.n[1]*k.t;}return d;}
 function flushTol(){return clamp(14/S.view.z,3,25);}
-function flushAllColumns(){let n=0;const cols=ents().filter(c=>c.type==="column"&&c.shape!=="round"&&editable(c));const before=JSON.stringify(ents());
+function flushAllColumns(){let n=0;const cols=ents().filter(c=>c.type==="column"&&c.shape!=="round"&&editable(c));const before=packE(ents());
   for(let pass=0;pass<2;pass++)for(const c of cols){const d=colFlush(c,6);if(Math.hypot(d[0],d[1])>0.005){c.x+=d[0];c.y+=d[1];if(!pass||!c._fl)n++;c._fl=1;}}
   cols.forEach(c=>delete c._fl);if(!n){toast("Duvara 6 cm'den yakın durup değmeyen kolon bulamadım");return;}
-  const now=JSON.stringify(ents());S.proj.ents=JSON.parse(before);pushUndo();S.proj.ents=JSON.parse(now);markDirty();refreshPanels();draw();toast(n+" kolon duvara yaslandı");}
+  const now=packE(ents());S.proj.ents=unpackE(before);pushUndo();S.proj.ents=unpackE(now);markDirty();refreshPanels();draw();toast(n+" kolon duvara yaslandı");}
 function colGhost(p){const o=S.opt.column;const gc={type:"column",shape:o.shape,x:p[0],y:p[1],w:+o.w||60,d:+o.d||90,ang:+o.ang||0,height:o.height,op:1,layer:"KOLON"};const fd=colFlush(gc,flushTol());gc.x+=fd[0];gc.y+=fd[1];return gc;}
 function colLayer(){const L=S.proj.layers;if(!L.some(l=>l.name==="KOLON"))L.splice(Math.min(2,L.length),0,{name:"KOLON",color:30,on:true,lock:false});const c=S.proj.cur;return ["0","DUVAR","KAPI","MERDIVEN","CIZIM","OLCU","ALTLIK"].includes(c)?"KOLON":c;}
 function rememberDoor(kind,w){S.opt.door.widths[kind]=w;if(S.opt.door.kind===kind)S.opt.door.width=w;SET.doorW=Object.assign({},S.opt.door.widths);saveSet();}
@@ -712,9 +745,27 @@ function bbox(e){let x0=1e18,y0=1e18,x1=-1e18,y1=-1e18;const add=p=>{x0=Math.min
 /* ================= render ================= */
 const imgCache=new Map();
 function getImg(src){if(!src)return null;let im=imgCache.get(src);if(!im){im=new Image();im.onload=()=>draw();im.src=src;imgCache.set(src,im);}return im.complete&&im.naturalWidth?im:null;}
+// A box that surely holds everything drawn for the element (walls: with their corner joints; doors: with the swing), or null.
+function roughBox(e){const R=(x,y,r)=>[x-r,y-r,x+r,y+r],P=(pts,m)=>{let x0=1e18,y0=1e18,x1=-1e18,y1=-1e18;for(const p of pts){if(p[0]<x0)x0=p[0];if(p[1]<y0)y0=p[1];if(p[0]>x1)x1=p[0];if(p[1]>y1)y1=p[1];}return pts.length?[x0-m,y0-m,x1+m,y1+m]:null;};
+  switch(e.type){
+   case "wall":{const t=+e.thick||20,m=Math.max(2*t,120)+t;return [Math.min(e.x1,e.x2)-m,Math.min(e.y1,e.y2)-m,Math.max(e.x1,e.x2)+m,Math.max(e.y1,e.y2)+m];}
+   case "awall":case "arc":{const G=arcGeom(e),t=+e.thick||20,m=Math.max(2*t,120)+t;return G?R(G.c[0],G.c[1],G.r+m):P([e.a,e.b,e.m],m+dist(e.a,e.b));}
+   case "line":return P([[e.x1,e.y1],[e.x2,e.y2]],20);
+   case "circle":return R(e.cx,e.cy,(+e.r||0)+20);
+   case "pline":case "rect":return Array.isArray(e.pts)?P(e.pts,20):null;
+   case "mline":return Array.isArray(e.pts)?P(e.pts,(+e.width||50)*2+60):null;
+   case "column":return R(e.x,e.y,Math.hypot(+e.w||60,+e.h||+e.w||60)/2+20);
+   case "door":return R(e.x,e.y,(+e.width||90)*2.2+(+e.thick||20)+40);
+   case "text":{const hh=+e.h||30;return R(e.x,e.y,String(e.txt||"").length*hh*1.2+hh*2);}
+   case "image":return [e.x,e.y,e.x+e.w,e.y+e.h];
+   case "antet":return P(antRect(e),60);
+   case "stair":if(e.kind==="custom")return Array.isArray(e.pts)?P(e.pts,(+e.width||100)*2+100):null;if(e.kind==="sketch")return null;
+     return R(e.x,e.y,((+e.n||16)*(+e.depth||28)+2*(+e.landing||100)+2*(+e.width||100))*1.15+150);
+  }return null;}
 function tracePrim(c,pr,T){c.beginPath();if(pr.k==="l"){const a=T(pr.a),b=T(pr.b);c.moveTo(a[0],a[1]);c.lineTo(b[0],b[1]);}else if(pr.k==="p"){pr.pts.forEach((p,i)=>{const q=T(p);i?c.lineTo(q[0],q[1]):c.moveTo(q[0],q[1]);});if(pr.closed)c.closePath();}else if(pr.k==="c"){const q=T(pr.c);c.arc(q[0],q[1],pr.r*Tz,0,Math.PI*2);}}
 let Tz=1;
-function renderScene(c,w,h,view,o){ // o: {grid,bg,sel,lineScale}
+function renderScene(c,w,h,view,o){return wgHold(()=>renderScene0(c,w,h,view,o));}
+function renderScene0(c,w,h,view,o){ // o: {grid,bg,sel,lineScale}
   const z=view.z;Tz=z;const vr=view.r||0;const T=p=>{const q=vRot([(p[0]-view.x)*z,(p[1]-view.y)*z],vr);return [q[0]+w/2,q[1]+h/2];};const ls=o.lineScale||1;
   c.save();c.fillStyle=o.bg;c.fillRect(0,0,w,h);
   if(o.grid){const step=100,px=step*z;const cn=[[0,0],[w,0],[w,h],[0,h]].map(q=>{const v=vRot([(q[0]-w/2)/z,(q[1]-h/2)/z],-vr);return [v[0]+view.x,v[1]+view.y];});
@@ -722,7 +773,13 @@ function renderScene(c,w,h,view,o){ // o: {grid,bg,sel,lineScale}
     const drawGrid=(st,col,lw)=>{c.strokeStyle=col;c.lineWidth=lw;c.beginPath();for(let x=Math.floor(x0/st)*st;x<=x1;x+=st){const a=T([x,y0]),b=T([x,y1]);c.moveTo(rd(a[0]),rd(a[1]));c.lineTo(rd(b[0]),rd(b[1]));}for(let y=Math.floor(y0/st)*st;y<=y1;y+=st){const a=T([x0,y]),b=T([x1,y]);c.moveTo(rd(a[0]),rd(a[1]));c.lineTo(rd(b[0]),rd(b[1]));}c.stroke();};
     if(px>=7)drawGrid(step,cssv("--grid"),1);if(px*5>=24)drawGrid(500,cssv("--grid-strong"),1);else drawGrid(1000,cssv("--grid-strong"),1);
     const o0=T([0,0]);c.strokeStyle=cssv("--grid-strong");c.lineWidth=1.5;c.beginPath();c.moveTo(o0[0]-10,o0[1]);c.lineTo(o0[0]+10,o0[1]);c.moveTo(o0[0],o0[1]-10);c.lineTo(o0[0],o0[1]+10);c.stroke();}
-  const list=o.ents.filter(e=>layerOf(e.layer).on);
+  // elements wholly outside the screen are skipped (a rough, generous box per element; anything unknown is always drawn)
+  const vq=[[0,0],[w,0],[w,h],[0,h]].map(q=>{const v=vRot([(q[0]-w/2)/z,(q[1]-h/2)/z],-vr);return [v[0]+view.x,v[1]+view.y];}),vm=90/z;
+  const vx0=Math.min(vq[0][0],vq[1][0],vq[2][0],vq[3][0])-vm,vx1=Math.max(vq[0][0],vq[1][0],vq[2][0],vq[3][0])+vm,vy0=Math.min(vq[0][1],vq[1][1],vq[2][1],vq[3][1])-vm,vy1=Math.max(vq[0][1],vq[1][1],vq[2][1],vq[3][1])+vm;
+  // two things used to follow from the order of all walls, seen or not, and stay exactly as they were: the corner style the
+  // columns are outlined with (left by the last wall) and the order in which walls of different looks are filled
+  let lastWall=null;const gord=[],gseen=new Set();
+  const list=o.ents.filter(e=>{if(!layerOf(e.layer).on)return false;if(e.type==="wall"||e.type==="awall"){lastWall=e.type;const k=(e.op??1)+"|"+e.layer;if(!gseen.has(k)){gseen.add(k);gord.push(k);}}const b=roughBox(e);return !b||!(b[2]<vx0||b[0]>vx1||b[3]<vy0||b[1]>vy1);});
   // images first
   for(const e of list)if(e.type==="image"){const im=getImg(e.src);c.globalAlpha=e.op??.5;const a=T([e.x,e.y]);c.save();c.translate(a[0],a[1]);c.rotate(vr);if(im)c.drawImage(im,0,0,e.w*z,e.h*z);else{c.strokeStyle=aci(8);c.strokeRect(0,0,e.w*z,e.h*z);}c.restore();c.globalAlpha=1;}
   // walls: stroke all, then fill all (union outline)
@@ -730,10 +787,10 @@ function renderScene(c,w,h,view,o){ // o: {grid,bg,sel,lineScale}
   for(const e of walls){c.globalAlpha=e.op??1;c.strokeStyle=aci(layerOf(e.layer).color);c.lineWidth=2*ls;c.lineJoin=e.type==="awall"?"round":"miter";for(const r of wallBody(e)){tracePrim(c,{k:"p",pts:r,closed:true},T);c.stroke();}}
   // walls of the same look are filled as one shape, so joints show no seam
   {const grp=new Map();for(const e of walls){const k=(e.op??1)+"|"+e.layer;if(!grp.has(k))grp.set(k,[]);grp.get(k).push(e);}
-    for(const es of grp.values()){c.globalAlpha=es[0].op??1;c.fillStyle=mixHex(bgc,aci(layerOf(es[0].layer).color),.22);c.beginPath();
+    for(const gk of gord){const es=grp.get(gk);if(!es)continue;c.globalAlpha=es[0].op??1;c.fillStyle=mixHex(bgc,aci(layerOf(es[0].layer).color),.22);c.beginPath();
       for(const e of es)for(let r of wallBody(e)){let ar=0;for(let i=0;i<r.length;i++){const p=r[i],q=r[(i+1)%r.length];ar+=p[0]*q[1]-q[0]*p[1];}if(ar<0)r=r.slice().reverse();// same turning sense for all, so overlaps never cancel out
         r.forEach((p,i)=>{const q=T(p);i?c.lineTo(q[0],q[1]):c.moveTo(q[0],q[1]);});c.closePath();}c.fill("nonzero");}}
-  c.globalAlpha=1;
+  c.globalAlpha=1;if(lastWall)c.lineJoin=lastWall==="awall"?"round":"miter";
   for(const e of list){if(e.type!=="column")continue;c.globalAlpha=e.op??1;const col=aci(layerOf(e.layer).color);c.fillStyle=mixHex(bgc,col,.55);c.strokeStyle=col;c.lineWidth=1.5*ls;for(const pr of prims(e)){tracePrim(c,pr,T);c.fill();c.stroke();}}
   for(const e of list){if(e.type!=="text"||!e.txt)continue;c.globalAlpha=e.op??1;c.fillStyle=aci(layerOf(e.layer).color);const q=T([e.x,e.y]);c.save();c.translate(q[0],q[1]);c.rotate(vr-rad(e.ang||0));c.font="600 "+Math.max(0.5,(+e.h||30)*z)+"px 'IBM Plex Sans', system-ui, sans-serif";c.textAlign="left";c.textBaseline="alphabetic";c.fillText(e.txt,0,0);c.restore();}
   c.globalAlpha=1;
@@ -819,7 +876,8 @@ function wallVisCorners(){const walls=ents().filter(e=>(e.type==="wall"||e.type=
   const seen=new Set(),out=[];for(const q of cand){const k=Math.round(q[0]*50)+"_"+Math.round(q[1]*50);if(seen.has(k))continue;seen.add(k);let n=0;for(let i=0;i<16;i++){const t=(i+0.37)*Math.PI/8;if(inside([q[0]+0.6*Math.cos(t),q[1]+0.6*Math.sin(t)]))n++;}
     if(n>0&&n<16&&Math.abs(n-8)>=2)out.push(q);}
   _wcKey=key;_wcPts=out;return out;}
-function snapCands(wm,ex,only){const out=[];
+function snapCands(wm,ex,only){return wgHold(()=>snapCands0(wm,ex,only));}
+function snapCands0(wm,ex,only){const out=[];
   // moving walls themselves: they join by their axis ends, so keep the axis points then
   const axis=!!only||(!!ex&&[...ex].some(id=>{const x=byId(id);return x&&(x.type==="wall"||x.type==="awall");}));let corners=false;
   for(const e of (only||ents())){if(!visible(e)||(ex&&ex.has(e.id)))continue;
@@ -842,7 +900,8 @@ function nearestOn(p,tol,wm){let best=null;for(const e of ents()){if(!visible(e)
   for(const x of pr){if(x.k==="c"){const d=dist(p,x.c);if(d<1e-6)continue;const q=[x.c[0]+(p[0]-x.c[0])/d*x.r,x.c[1]+(p[1]-x.c[1])/d*x.r];const dd=dist(p,q);if(dd<tol&&(!best||dd<best.d))best={d:dd,p:q};continue;}
     for(const s of primSegs(x)){const q=projSeg(p,s[0],s[1]).pt;const dd=dist(p,q);if(dd<tol&&(!best||dd<best.d))best={d:dd,p:q};}}}return best;}
 // Moving a selection: any of its own snap points (near or far corner, centre, mid) may land on a fixed point.
-function buildMoveSnap(){const sel=[...S.sel].map(byId).filter(Boolean);const src=snapCands(false,null,sel).filter(c=>c.k!=="grid"&&c.k!=="near");
+function buildMoveSnap(){return wgHold(buildMoveSnap0);}
+function buildMoveSnap0(){const sel=[...S.sel].map(byId).filter(Boolean);const src=snapCands(false,null,sel).filter(c=>c.k!=="grid"&&c.k!=="near");
   // every corner of what is being moved can touch something (a stair's outline, a door's leaf ...), not only its insertion point
   {const seen=new Set(src.map(c=>c.p[0].toFixed(2)+","+c.p[1].toFixed(2)));let n=0;
     for(const e of sel){if(e.type==="text"||e.type==="image")continue;for(const pr of prims(e)){if(pr.ghost||pr.k==="c")continue;for(const sg of primSegs(pr))for(const q of sg){const k=q[0].toFixed(2)+","+q[1].toFixed(2);if(seen.has(k)||n>600)continue;seen.add(k);n++;src.push({k:"end",p:q.slice()});}}}}
@@ -894,8 +953,14 @@ function faceContact(mv,d,tol){if(!mv.faces||!mv.faces.length)return null;const 
   return {d:[A.pt[0]-A.s.p[0],A.pt[1]-A.s.p[1]],p:A.pt,dd:A.dd,acq:{p:A.pt,src:A.s.p,dirs:[A.g.n]}};}
 function moveSnap(mv,d){const tol=16/S.view.z;let best=null;
   if(S.ortho){d=Math.abs(d[0])>=Math.abs(d[1])?[d[0],0]:[0,d[1]];}
-  for(const s of mv.src){const q=[s.p[0]+d[0],s.p[1]+d[1]];
-    for(const t of mv.tgt){let tl=tol;if(mv.last&&mv.last.s===s&&mv.last.t===t)tl*=1.5;const dd=dist(q,t.p);if(dd<tl&&(!best||dd<best.dd))best={s,t,dd};}}
+  // the targets sit in a grid (cells wider than the snap distance): only the nine cells around a point can hold its target.
+  // Result is the same as measuring against every target: the nearest one, and on a tie the one that comes first.
+  {const need=tol*1.5;if(!mv.grid||mv.gcell<need||mv.gcell>need*4){const cell=mv.gcell=need*2,G=mv.grid=new Map();mv.tgt.forEach((t,i)=>{const k=Math.floor(t.p[0]/cell)+"_"+Math.floor(t.p[1]/cell);let l=G.get(k);if(!l)G.set(k,l=[]);l.push(i);});}
+   const cell=mv.gcell,G=mv.grid,TG=mv.tgt,last=mv.last;
+   for(const s of mv.src){const qx=s.p[0]+d[0],qy=s.p[1]+d[1],cx=Math.floor(qx/cell),cy=Math.floor(qy/cell);let bi=-1,bd=0;
+    for(let ix=cx-1;ix<=cx+1;ix++)for(let iy=cy-1;iy<=cy+1;iy++){const l=G.get(ix+"_"+iy);if(!l)continue;
+      for(let j=0;j<l.length;j++){const i=l[j],t=TG[i];let tl=tol;if(last&&last.s===s&&last.t===t)tl*=1.5;const dd=Math.hypot(qx-t.p[0],qy-t.p[1]);if(dd<tl&&(bi<0||dd<bd||(dd===bd&&i<bi))){bi=i;bd=dd;}}}
+    if(bi>=0&&(!best||bd<best.dd))best={s,t:TG[bi],dd:bd};}}
   mv.last=best?{s:best.s,t:best.t}:null;
   if(best)scheduleAcq(best.t.p,best.s.p);
   if(!best){const refs=(S.track||[]).filter(R=>R.src);let al=null,srcP=null;
@@ -928,7 +993,8 @@ function snapPoint(raw,from){const tol=16/S.view.z;let p=raw.slice();
   return {k:null,p};}
 
 /* ================= hit testing ================= */
-function hitTest(p,px){const tol=(px||10)/S.view.z;let best=null;
+function hitTest(p,px){return wgHold(()=>hitTest0(p,px));}
+function hitTest0(p,px){const tol=(px||10)/S.view.z;let best=null;
   for(let i=ents().length-1;i>=0;i--){const e=ents()[i];if(!editable(e))continue;let d=1e18;
     if(e.type==="wall"){const q=projSeg(p,[e.x1,e.y1],[e.x2,e.y2]).pt;d=Math.max(0,dist(p,q)-e.thick/2);}
     else if(e.type==="image"){if(p[0]>=e.x&&p[0]<=e.x+e.w&&p[1]>=e.y&&p[1]<=e.y+e.h)d=tol*0.9;}
@@ -943,10 +1009,16 @@ function hitTest(p,px){const tol=(px||10)/S.view.z;let best=null;
   return best&&best.e;}
 
 /* ================= undo ================= */
-function pushUndo(){S.undo.push(JSON.stringify({ents:ents().map(e=>e.type==="image"?Object.assign({},e):e),layers:S.proj.layers}));if(S.undo.length>80)S.undo.shift();S.redo=[];updUndo();}
-function restore(str){const o=JSON.parse(str);S.proj.ents=o.ents;S.proj.layers=o.layers;S.sel=new Set([...S.sel].filter(id=>byId(id)));markDirty();refreshPanels();draw();}
-function undo(){if(!S.undo.length)return;S.redo.push(JSON.stringify({ents:ents(),layers:S.proj.layers}));restore(S.undo.pop());updUndo();}
-function redo(){if(!S.redo.length)return;S.undo.push(JSON.stringify({ents:ents(),layers:S.proj.layers}));restore(S.redo.pop());updUndo();}
+// A copy of the plan (undo step, drag start) holds a short token in place of each underlay picture; the picture itself is kept once.
+const SRC_KEY=new Map(),KEY_SRC=new Map();
+function packA(E){return E.map(e=>{if(e.type!=="image"||typeof e.src!=="string"||e.src.length<200)return e;let k=SRC_KEY.get(e.src);if(!k){k="\u0001img:"+(SRC_KEY.size+1);SRC_KEY.set(e.src,k);KEY_SRC.set(k,e.src);}return Object.assign({},e,{src:k});});}
+function unpackA(E){for(const e of E)if(e&&e.type==="image"&&typeof e.src==="string"&&e.src.charCodeAt(0)===1)e.src=KEY_SRC.get(e.src)||"";return E;}
+function packE(E){return JSON.stringify(packA(E));}
+function unpackE(str){return unpackA(JSON.parse(str));}
+function pushUndo(){S.undo.push(JSON.stringify({ents:packA(ents()),layers:S.proj.layers}));if(S.undo.length>80)S.undo.shift();S.redo=[];updUndo();}
+function restore(str){const o=JSON.parse(str);S.proj.ents=unpackA(o.ents);S.proj.layers=o.layers;S.sel=new Set([...S.sel].filter(id=>byId(id)));markDirty();refreshPanels();draw();}
+function undo(){if(!S.undo.length)return;S.redo.push(JSON.stringify({ents:packA(ents()),layers:S.proj.layers}));restore(S.undo.pop());updUndo();}
+function redo(){if(!S.redo.length)return;S.undo.push(JSON.stringify({ents:packA(ents()),layers:S.proj.layers}));restore(S.redo.pop());updUndo();}
 function updUndo(){$("#btnUndo").disabled=!S.undo.length;$("#btnRedo").disabled=!S.redo.length;}
 function addEnt(e){e.id=e.id||uid();e.layer=e.layer||S.proj.cur;if(e.op==null)e.op=1;ents().push(e);markDirty();return e;}
 
@@ -1411,7 +1483,7 @@ function toolDown(raw,e){const p=S.cur;
     if(S.cmd.name==="scale"&&S.cmd.base)S.cmd.ref=Math.max(dist(S.cmd.base,raw),40/S.view.z);
     return;}
   if(S.tool==="select"){const hit=hitTest(raw);if(hit){if(e.shiftKey){{const gs=grpSet(hit.id);if(S.sel.has(hit.id))gs.forEach(id=>S.sel.delete(id));else gs.forEach(id=>S.sel.add(id));};}else if(!S.sel.has(hit.id)){S.sel=grpSet(hit.id);}
-      S.drag={start:raw,snap:JSON.stringify(ents()),moved:false,mv:buildMoveSnap(),hit:hit.id,shift:e.shiftKey};refreshPanels();}
+      S.drag={start:raw,snap:packE(ents()),moved:false,mv:buildMoveSnap(),hit:hit.id,shift:e.shiftKey};refreshPanels();}
     else{if(!e.shiftKey)S.sel.clear();S.box={a:raw,b:raw};refreshPanels();}return;}
   if(arcMode()){if(!S.draft||S.draft.kind!=="arc")S.draft={kind:"arc",a:p.slice(),b:null};return;}
   if(S.tool==="wall"||S.tool==="line"){if(!S.draft)S.draft={kind:"chain",start:p,count:0};return;}
@@ -1420,9 +1492,17 @@ function toolDown(raw,e){const p=S.cur;
   if(S.tool==="circle"){if(!S.draft)S.draft={kind:"circle",c:p};return;}
   if(S.tool==="rect"){if(!S.draft)S.draft={kind:"rect",a:p};return;}
   if(S.tool==="door"){S.hoverDoor=doorGhost(raw);return;}}
+// While dragging, only the elements being moved are put back to where they started; the whole plan used to be read
+// again from text on every move of the pen.
+function dragRestore(){const D=S.drag,E=ents();
+  if(!D.aff){const orig=unpackE(D.snap),walls=new Set();D.n=orig.length;D.aff=[];
+    orig.forEach((x,i)=>{if(S.sel.has(x.id)){D.aff.push([i,x.id,JSON.stringify(packA([x]))]);if(x.type==="wall")walls.add(x.id);}});
+    orig.forEach((x,i)=>{if(x.type==="door"&&walls.has(x.wallId)&&!S.sel.has(x.id))D.aff.push([i,x.id,JSON.stringify(packA([x]))]);});}
+  if(E.length!==D.n||D.aff.some(a=>!E[a[0]]||E[a[0]].id!==a[1])){S.proj.ents=unpackE(D.snap);return;}
+  for(const a of D.aff)E[a[0]]=unpackA(JSON.parse(a[2]))[0];}
 function toolMove(raw,e){
-  if(S.tool==="select"&&!S.cmd){if(S.drag&&downInfo&&downInfo.moved){const orig=JSON.parse(S.drag.snap);const r=moveSnap(S.drag.mv,[raw[0]-S.drag.start[0],raw[1]-S.drag.start[1]]);const d=r.d;S.snap=r.snap;
-      S.proj.ents=orig;const M=mTrans(d[0],d[1]);const wallIds=new Set();for(const id of S.sel){const x=byId(id);if(x&&editable(x)){xformEnt(x,M);if(x.type==="wall")wallIds.add(x.id);}}
+  if(S.tool==="select"&&!S.cmd){if(S.drag&&downInfo&&downInfo.moved){const r=moveSnap(S.drag.mv,[raw[0]-S.drag.start[0],raw[1]-S.drag.start[1]]);const d=r.d;S.snap=r.snap;
+      dragRestore();const M=mTrans(d[0],d[1]);const wallIds=new Set();for(const id of S.sel){const x=byId(id);if(x&&editable(x)){xformEnt(x,M);if(x.type==="wall")wallIds.add(x.id);}}
       ents().forEach(dr=>{if(dr.type==="door"&&wallIds.has(dr.wallId)&&!S.sel.has(dr.id))xformEnt(dr,M);});S.drag.moved=true;}
     else if(S.box){S.box.b=raw;}return;}
   if(S.tool==="door")S.hoverDoor=doorGhost(raw);
@@ -1433,7 +1513,7 @@ function toolUp(raw,e){const p=S.cur;const moved=downInfo&&downInfo.moved;
     if(S.cmd.name==="scale"&&!moved){S.cmd.ref=null;return;}
     const M=cmdMatrix(S.cmd,p);if(!M)return;placeCmd(M);return;}
   if(S.tool==="select"){if(S.drag&&!S.drag.moved&&!S.drag.shift){const a=byId(S.drag.hit);const fd=a&&a.type==="antet"&&antFieldAt(a,raw);if(fd){S.drag=null;trackReset();antetFieldModal(a,fd);return;}}
-    if(S.drag){trackReset();if(S.drag.moved){const mvd=[...S.sel].map(byId).filter(Boolean);if(mvd.length&&mvd.every(x=>x.type==="column"))for(const cc of mvd){const fd=colFlush(cc,flushTol());cc.x+=fd[0];cc.y+=fd[1];}const now=JSON.stringify(ents());S.proj.ents=JSON.parse(S.drag.snap);pushUndo();S.proj.ents=JSON.parse(now);for(const id of S.sel){const d=byId(id);if(d&&d.type==="door")reattachDoor(d);}markDirty();refreshPanels();}S.drag=null;return;}
+    if(S.drag){trackReset();if(S.drag.moved){const mvd=[...S.sel].map(byId).filter(Boolean);if(mvd.length&&mvd.every(x=>x.type==="column"))for(const cc of mvd){const fd=colFlush(cc,flushTol());cc.x+=fd[0];cc.y+=fd[1];}const now=packE(ents());S.proj.ents=unpackE(S.drag.snap);pushUndo();S.proj.ents=unpackE(now);for(const id of S.sel){const d=byId(id);if(d&&d.type==="door")reattachDoor(d);}markDirty();refreshPanels();}S.drag=null;return;}
     if(S.box){const a=S.box.a,b=S.box.b;S.box=null;if(dist(a,b)*S.view.z<6)return;const x0=Math.min(a[0],b[0]),x1=Math.max(a[0],b[0]),y0=Math.min(a[1],b[1]),y1=Math.max(a[1],b[1]);
       for(const en of ents()){if(!editable(en))continue;const bb=bbox(en);if(bb[0]>=x0&&bb[2]<=x1&&bb[1]>=y0&&bb[3]<=y1)grpSet(en.id).forEach(id=>S.sel.add(id));}refreshPanels();}return;}
   if(S.tool==="offset"){if(!S.offEnt){const hit=hitTest(raw,e.pointerType==="touch"?22:10);if(hit&&offsetGhost(hit,raw)){S.offEnt=hit.id;S.sel=new Set([hit.id]);}else if(hit)toast("Bu eleman ötelenemiyor");renderCtx();return;}
